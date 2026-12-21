@@ -136,10 +136,8 @@ ensure_docker(){
   esac
 }
 
-# install_docker_linux uses get.docker.com only on the distros it supports. That
-# script keys its repo URL off /etc/os-release ID + codename, so on derivatives
-# such as Kali it writes a repo for a nonexistent release (debian kali-rolling)
-# and leaves apt broken. Other apt-based distros get the distro's own packages.
+# install_docker_linux uses only distro-packaged Docker components. In particular,
+# it never pipes a remote script into a shell.
 install_docker_linux(){
   local id="" id_like=""
   if [ -r /etc/os-release ]; then
@@ -147,8 +145,31 @@ install_docker_linux(){
     id_like="$(. /etc/os-release && echo "${ID_LIKE:-}")"
   fi
   case "$id" in
-    ubuntu|debian|raspbian|centos|fedora|rhel|sles)
-      curl -fsSL https://get.docker.com | sh
+    ubuntu|debian|raspbian)
+      command -v apt-get >/dev/null 2>&1 || die "automatic Docker install requires apt-get"
+      sudo apt-get update
+      local packages="docker.io"
+      if apt-cache show docker-compose-v2 >/dev/null 2>&1; then
+        packages="$packages docker-compose-v2"
+      elif apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+        packages="$packages docker-compose-plugin"
+      else
+        die "automatic Docker install found no distro package for Docker Compose v2; install Docker Compose v2 and retry: https://docs.docker.com/compose/install/"
+      fi
+      sudo apt-get install -y $packages
+      return ;;
+    centos|fedora|rhel)
+      if command -v dnf >/dev/null 2>&1; then
+        sudo dnf install -y docker docker-compose
+      elif command -v yum >/dev/null 2>&1; then
+        sudo yum install -y docker docker-compose
+      else
+        die "automatic Docker install requires dnf or yum"
+      fi
+      return ;;
+    sles)
+      command -v zypper >/dev/null 2>&1 || die "automatic Docker install requires zypper"
+      sudo zypper install -y docker docker-compose
       return ;;
   esac
   command -v apt-get >/dev/null 2>&1 \

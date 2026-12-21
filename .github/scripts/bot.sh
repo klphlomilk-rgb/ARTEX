@@ -18,13 +18,31 @@ FOOTER='---
 log() { echo "[bot] $*"; }
 
 [ -z "${DEEPSEEK_API_KEY:-}" ] && { log "DEEPSEEK_API_KEY secret is not set; skipping."; exit 0; }
+[ "${BOT_EXTERNAL_AI_ENABLED:-false}" != "true" ] && { log "External AI is disabled; set repository variable BOT_EXTERNAL_AI_ENABLED=true to opt in."; exit 0; }
 
 ev=$(cat "$GITHUB_EVENT_PATH")
 event_name="$GITHUB_EVENT_NAME"
 repo="$GITHUB_REPOSITORY"
 
+redact_payload() {
+  awk '
+    /-----BEGIN [^-]*PRIVATE KEY-----/ { private_key=1; print "[REDACTED_PRIVATE_KEY]"; next }
+    /-----END [^-]*PRIVATE KEY-----/ { if (private_key) { private_key=0; next } }
+    !private_key { print }
+  ' | sed -E \
+    -e 's/(gh[pousr]_[A-Za-z0-9_]{20,})/[REDACTED_GITHUB_TOKEN]/g' \
+    -e 's/(github_pat_[A-Za-z0-9_]{20,})/[REDACTED_GITHUB_TOKEN]/g' \
+    -e 's/(AKIA|ASIA)[A-Z0-9]{16}/[REDACTED_AWS_ACCESS_KEY]/g' \
+    -e 's/(aws[_-]?(access[_-]?key(_id)?|secret[_-]?access[_-]?key|session[_-]?token))[[:space:]=:]+[^[:space:],;"'\'']+/[REDACTED_AWS_CREDENTIAL]/Ig' \
+    -e 's/(npm_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]+)/[REDACTED_TOKEN]/g' \
+    -e 's/(Bearer[[:space:]]+)[A-Za-z0-9._~-]+/\1[REDACTED]/Ig' \
+    -e "s/(\"[[:alnum:]_-]*(secret|password|token|credential|private[_-]?key)[[:alnum:]_-]*\"[[:space:]]*:[[:space:]]*)\"[^\"]*\"/\\1\"[REDACTED]\"/Ig" \
+    -e 's/((api[_-]?key|secret|password|token)[[:space:]="'\'']*[=:][[:space:]="'\'']*)([^[:space:],}"'\'']+)/\1[REDACTED]/Ig'
+}
+
 ask_model() { # $1 = system prompt, $2 = user payload, $3 = "json" for JSON mode; prints the answer
-  local body="${2:0:$MAX_CHARS}" extra
+  local body extra
+  body=$(printf '%s' "${2:0:$MAX_CHARS}" | redact_payload)
   local req resp
   extra='{}'
   [ "${3:-}" = "json" ] && extra='{ "response_format": { "type": "json_object" } }'
